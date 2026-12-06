@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hermes Auto-Model Router</title>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --card: #161b22;
+      --border: #30363d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #58a6ff;
+      --ok: #3fb950;
+      --warn: #d29922;
+      --err: #f85149;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 20px;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    h1 { margin: 0; font-size: 1.4rem; }
+    .subtitle { color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
+    button {
+      background: var(--accent);
+      color: #0d1117;
+      border: none;
+      border-radius: 6px;
+      padding: 8px 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { opacity: 0.9; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+      margin-bottom: 20px;
+    }
+    .kpi-label { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; }
+    .kpi-value { font-size: 1.6rem; font-weight: 700; margin-top: 6px; }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      border: 1px solid var(--border);
+    }
+    .ok { color: var(--ok); border-color: rgba(63,185,80,0.4); }
+    .warn { color: var(--warn); border-color: rgba(210,153,34,0.4); }
+    .err { color: var(--err); border-color: rgba(248,81,73,0.4); }
+    .tier-simple { color: #79c0ff; }
+    .tier-intermediate { color: #d29922; }
+    .tier-complex { color: #d2a8ff; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.88rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    th { color: var(--muted); font-weight: 600; }
+    .bar-wrap {
+      background: #21262d;
+      height: 8px;
+      border-radius: 4px;
+      overflow: hidden;
+      margin-top: 4px;
+    }
+    .bar-fill { background: var(--accent); height: 100%; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.82rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Hermes Auto-Model Router</h1>
+      <div class="subtitle">Roteamento inteligente zero-cobrança (127.0.0.1) — Modo Free-Only Estrito</div>
+    </div>
+    <div>
+      <button onclick="syncCatalog()">Sincronizar Catálogo</button>
+      <button onclick="refreshAll()" style="background:#30363d;color:#e6edf3;margin-left:8px;">Atualizar</button>
+    </div>
+  </header>
+
+  <div class="grid" id="kpis"></div>
+
+  <div class="card">
+    <h2 style="margin-top:0;font-size:1.05rem;">Provedores e Cotas Locais</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Provedor</th>
+          <th>Credencial</th>
+          <th>RPM</th>
+          <th>RPD</th>
+          <th>TPM</th>
+          <th>Modelos Livres</th>
+          <th>Reset</th>
+        </tr>
+      </thead>
+      <tbody id="providers-body"></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0;font-size:1.05rem;">Modelos Gratuitos Verificados</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Provedor</th>
+          <th>Modelo</th>
+          <th>Níveis</th>
+          <th>Recursos</th>
+          <th>Circuito</th>
+          <th>Latência EWMA</th>
+          <th>Sucesso</th>
+          <th>Req.</th>
+        </tr>
+      </thead>
+      <tbody id="models-body"></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0;font-size:1.05rem;">Histórico Recente de Roteamento</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Horário</th>
+          <th>Nível</th>
+          <th>Selecionado</th>
+          <th>Tentativas</th>
+          <th>Status</th>
+          <th>Latência</th>
+          <th>Tokens</th>
+          <th>Motivos</th>
+        </tr>
+      </thead>
+      <tbody id="history-body"></tbody>
+    </table>
+  </div>
+
+  <script>
+    function pct(used, limit) {
+      if (!limit) return 0;
+      return Math.min(100, Math.round((used / limit) * 100));
+    }
+
+    async function syncCatalog() {
+      await fetch('/api/sync', { method: 'POST' });
+      await refreshAll();
+    }
+
+    async function refreshAll() {
+      const [ovRes, modRes, histRes] = await Promise.all([
+        fetch('/api/overview'),
+        fetch('/api/models'),
+        fetch('/api/history?limit=30')
+      ]);
+      const ov = await ovRes.json();
+      const mod = await modRes.json();
+      const hist = await histRes.json();
+
+      const s = ov.summary;
+      const totalTok = (s.total_prompt_tokens || 0) + (s.total_completion_tokens || 0);
+      const okRate = s.total_requests ? Math.round((s.successful_requests / s.total_requests) * 100) : 100;
+
+      document.getElementById('kpis').innerHTML = `
+        <div class="card" style="margin:0"><div class="kpi-label">Requisições</div><div class="kpi-value">${s.total_requests}</div></div>
+        <div class="card" style="margin:0"><div class="kpi-label">Taxa de Sucesso</div><div class="kpi-value">${okRate}%</div></div>
+        <div class="card" style="margin:0"><div class="kpi-label">Tokens Processados</div><div class="kpi-value">${totalTok.toLocaleString()}</div></div>
+        <div class="card" style="margin:0"><div class="kpi-label">Latência Média</div><div class="kpi-value">${s.avg_latency_ms} ms</div></div>
+        <div class="card" style="margin:0"><div class="kpi-label">Custo Estimado</div><div class="kpi-value" style="color:var(--ok)">$0.00</div></div>
+      `;
+
+      document.getElementById('providers-body').innerHTML = ov.providers.map(p => `
+        <tr>
+          <td><strong>${p.provider}</strong></td>
+          <td><span class="badge ${p.configured ? 'ok' : 'err'}">${p.configured ? 'Ativa' : 'Ausente'}</span></td>
+          <td>${p.rpm_used} / ${p.rpm_limit}<div class="bar-wrap"><div class="bar-fill" style="width:${pct(p.rpm_used,p.rpm_limit)}%"></div></div></td>
+          <td>${p.rpd_used} / ${p.rpd_limit}<div class="bar-wrap"><div class="bar-fill" style="width:${pct(p.rpd_used,p.rpd_limit)}%"></div></div></td>
+          <td>${p.tpm_used.toLocaleString()} / ${p.tpm_limit.toLocaleString()}</td>
+          <td>${p.models_count}</td>
+          <td class="mono">${p.reset_timezone}</td>
+        </tr>
+      `).join('');
+
+      document.getElementById('models-body').innerHTML = mod.models.map(m => {
+        const cClass = m.circuit_state === 'closed' ? 'ok' : (m.circuit_state === 'half_open' ? 'warn' : 'err');
+        const caps = [
+          m.supports_tools ? 'tools' : null,
+          m.supports_vision ? 'vision' : null,
+          Math.round(m.context_length / 1024) + 'k'
+        ].filter(Boolean).join(' · ');
+        return `
+          <tr>
+            <td>${m.provider}</td>
+            <td class="mono">${m.model_id}</td>
+            <td>${m.tiers.join(', ')}</td>
+            <td class="mono">${caps}</td>
+            <td><span class="badge ${cClass}">${m.circuit_state}</span></td>
+            <td>${m.ewma_latency_ms} ms</td>
+            <td>${Math.round(m.success_rate * 100)}%</td>
+            <td>${m.total_requests}</td>
+          </tr>
+        `;
+      }).join('');
+
+      document.getElementById('history-body').innerHTML = hist.requests.map(r => `
+        <tr>
+          <td class="mono">${r.created_at.slice(11, 19)} UTC</td>
+          <td><span class="badge tier-${r.tier}">${r.tier}</span></td>
+          <td class="mono">${r.selected_provider} / ${r.selected_model}</td>
+          <td>${r.attempts}</td>
+          <td><span class="badge ${r.status === 'ok' ? 'ok' : 'err'}">${r.status} (${r.http_status})</span></td>
+          <td>${r.latency_ms} ms</td>
+          <td>${(r.prompt_tokens || 0) + (r.completion_tokens || 0)}</td>
+          <td class="mono">${(r.reasons || []).join(', ')}</td>
+        </tr>
+      `).join('');
+    }
+
+    refreshAll();
+    setInterval(refreshAll, 15000);
+  </script>
+</body>
+</html>

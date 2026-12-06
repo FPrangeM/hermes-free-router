@@ -1,0 +1,151 @@
+# Configuração de exemplo do Intelligent LLM Router para Hermes Agent
+# Copie ou gere via `hermes-router init` em ~/.config/hermes-router/config.yaml
+
+server:
+  host: "127.0.0.1"
+  port: 8787
+  local_api_key_env: "HERMES_ROUTER_API_KEY"
+
+hermes:
+  home_dir: "~/.hermes"
+  import_from_hermes_config: true
+  read_hermes_env: true
+  read_hermes_auth_json: true
+
+security:
+  # Fail-closed: bloqueia qualquer modelo cujo custo não seja comprovadamente $0.00
+  strict_free_only: true
+  # Nunca grava conteúdo de prompts/respostas por padrão (apenas metadados de roteamento)
+  log_payload_bodies: false
+  # Preferência de leitura de segredos: env -> keyring (SecretService) -> router .env -> hermes .env
+  use_system_keyring: true
+
+database:
+  path: "~/.local/share/hermes-router/router.db"
+
+classifier:
+  # Deprecado; mantido por compatibilidade. O piso de tool-loop ainda vale,
+  # mas a decisão agora também considera contexto total e eventos de tool loop.
+  sticky_tool_loop_turns: 4
+  simple_max_chars: 260
+  simple_max_words: 45
+  complex_min_chars: 1200
+  # Escalonamento por contexto total e profundidade de tool loop.
+  intermediate_min_context_tokens: 32768
+  complex_min_context_tokens: 131072
+  complex_min_tool_turns: 32
+
+ranking:
+  # Pesos para pontuação adaptativa dos modelos elegíveis
+  weight_tier_affinity: 0.35
+  weight_quality: 0.30
+  weight_latency: 0.20
+  weight_quota_headroom: 0.15
+  # Taxa de aprendizado EWMA para latência e taxa de sucesso
+  ewma_alpha: 0.25
+
+providers:
+  openrouter:
+    enabled: true
+    base_url: "https://openrouter.ai/api/v1"
+    api_key_envs: ["OPENROUTER_API_KEY"]
+    rpm_limit: 20
+    rpd_limit: 50
+    tpm_limit: 250000
+    reset_timezone: "UTC"
+    sync_models_interval_seconds: 1800
+    allow_meta_free_router: true
+    # Opcional: restringir coleta de dados via provider_routing do OpenRouter ("deny" | "allow")
+    data_collection: "deny"
+    candidates:
+      # Modelos :free explícitos têm prioridade sobre openrouter/free (que é aleatório)
+      - id: "qwen/qwen3-coder:free"
+        tiers: ["complex", "intermediate"]
+        prior_quality: 0.90
+        context_length: 131072
+        supports_tools: true
+      - id: "deepseek/deepseek-r1:free"
+        tiers: ["complex"]
+        prior_quality: 0.92
+        context_length: 65536
+        supports_tools: false
+      - id: "meta-llama/llama-3.3-70b-instruct:free"
+        tiers: ["intermediate", "complex"]
+        prior_quality: 0.85
+        context_length: 131072
+        supports_tools: true
+      - id: "google/gemma-3-27b-it:free"
+        tiers: ["simple", "intermediate"]
+        prior_quality: 0.80
+        context_length: 96000
+        supports_tools: false
+      - id: "openrouter/free"
+        tiers: ["simple", "intermediate", "complex"]
+        prior_quality: 0.62
+        context_length: 65536
+        supports_tools: true
+        is_meta_router: true
+
+  gemini:
+    enabled: true
+    base_url: "https://generativelanguage.googleapis.com/v1beta/openai"
+    api_key_envs: ["GEMINI_API_KEY", "GOOGLE_API_KEY"]
+    # Limites do free tier são por projeto GCP (meia-noite Pacific Time)
+    rpm_limit: 10
+    rpd_limit: 500
+    tpm_limit: 250000
+    reset_timezone: "America/Los_Angeles"
+    # Nota: no free tier do Google AI Studio, prompts podem ser usados pelo Google para melhoria
+    candidates:
+      - id: "gemini-2.5-pro"
+        tiers: ["complex"]
+        prior_quality: 0.94
+        context_length: 1048576
+        supports_tools: true
+      - id: "gemini-2.5-flash"
+        tiers: ["intermediate", "complex", "simple"]
+        prior_quality: 0.88
+        context_length: 1048576
+        supports_tools: true
+      - id: "gemini-2.5-flash-lite"
+        tiers: ["simple", "intermediate"]
+        prior_quality: 0.78
+        context_length: 1048576
+        supports_tools: true
+
+  nous:
+    enabled: true
+    base_url: "https://inference-api.nousresearch.com/v1"
+    api_key_envs: ["NOUS_API_KEY"]
+    rpm_limit: 40
+    rpd_limit: 1000
+    tpm_limit: 400000
+    reset_timezone: "UTC"
+    candidates:
+      - id: "nous/welcome"
+        tiers: ["simple", "intermediate"]
+        prior_quality: 0.75
+        context_length: 32768
+        supports_tools: true
+
+  # Provedores futuros (prontos para ativar quando configurados)
+  groq:
+    enabled: false
+    base_url: "https://api.groq.com/openai/v1"
+    api_key_envs: ["GROQ_API_KEY"]
+    rpm_limit: 30
+    rpd_limit: 1000
+    tpm_limit: 12000
+    reset_timezone: "UTC"
+    candidates: []
+
+  ollama:
+    enabled: false
+    base_url: "http://127.0.0.1:11434/v1"
+    api_key_envs: []
+    rpm_limit: 120
+    rpd_limit: 100000
+    tpm_limit: 2000000
+    reset_timezone: "UTC"
+    local_only: true
+    candidates: []

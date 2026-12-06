@@ -1,0 +1,14 @@
+[Unit]
+Description=Hermes Auto-Model Intelligent LLM Router
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/Projetos/hermes-auto-model/.venv/bin/hermes-router serve
+Restart=on-failure
+RestartSec=3
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=default.target
