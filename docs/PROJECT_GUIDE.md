@@ -85,6 +85,7 @@ Pontos importantes:
 - **Operação:** CLI com `init`, `doctor`, `serve`, `status`, `models`, `history`, `classify`, `configure-hermes`, `restore-hermes`; service systemd user; dashboard `/ui`.
 - **Observabilidade básica:** histórico com tier/modelo/tentativas/latência/tokens/fallback; `status` e `models`; métricas agregadas.
 - **Painel por sessão:** `/api/sessions` agrega por conversa (interações, modelos, tiers, sucesso, latência média, tokens) e `/api/sessions/{chave}` devolve cada interação em ordem cronológica. A tabela "Sessões do Hermes" expande essa lista no `/ui`; se o cabeçalho de afinidade ainda não estiver configurado, avisa e trata cada request como uma sessão isolada.
+- **Tabela de modelos:** mostra 10 linhas por padrão com botão de expansão; filtros por texto, provedor e nível; ordenação por provedor, modelo e níveis; cada nível tem cor própria e a linha recebe uma faixa lateral do maior tier.
 - **Experiência real registrada:** 39 requisições, 39 `ok`, $0, ~1.17M tokens de prompt e ~19k de completion, mediana ~3,4 s e máx ~115,6 s em uma janela de ~50 min. Isso mostra o projeto em uso, mas **não** é um benchmark: inclui possíveis chamadas internas/health e foi um período com cotas livres instáveis.
 
 ---
@@ -92,7 +93,7 @@ Pontos importantes:
 ## 4. O que precisa melhorar (resumo; detalhe no ROADMAP)
 
 ### P0 — bloqueia uso/qualidade
-- **Build/testes:** corrigido (compila; 29 testes, incluindo os comportamentos novos).
+- **Build/testes:** corrigido (compila; 33 testes, incluindo os comportamentos novos).
 - **Gate de resposta:** non-streaming agora rejeita vazio, `finish_reason` de truncamento/filtro e args de tool inválidos, e falha para o próximo candidato. **Streaming** só registra `degraded` no fim; não reverte o que já foi enviado.
 - **Classificação:** agora escala por contexto total (≥32k → intermediário; ≥131k ou ≥32 eventos de tool → complexo) e mantém o piso de tool loop. Ainda é léxico; não entende intenção.
 - **Tier complexo:** modelos sem capacidade `complex` perdem para os capazes via penalidade no ranking. Isso é uma alavanca, não uma restrição dura.

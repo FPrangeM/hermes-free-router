@@ -127,6 +127,7 @@ Organizada por objetivo. Status: DONE = implementado (não necessariamente testa
 | 1.24 | `sticky_tool_loop_turns` deprecado: remover ou documentar | PARCIAL | Mantido por compat; sugestão de remoção em versão com release notes |
 | 1.25 | Teste/verificação do fluxo de downgrade de tier (complex → intermediário) | PENDENTE | Importante para não exagerar |
 | 1.26 | Painel por sessão do Hermes (uma linha por conversa + detalhe por interação) | DONE e testado | `session_id` via `session_affinity_header`; `/api/sessions`, `/api/sessions/{chave}`; UI expansível; 3 testes + e2e |
+| 1.27 | Tabela de modelos com 10 linhas fixas + expansão, filtros e ordenação, com destaque visual por nível | DONE e testado | UI validada no navegador (porta/DB temporários); asserções dos controles no e2e |
 
 **Critério de aceite da Fase 1 (resumido):** gate de resposta testado (non-stream e stream), classificador/ranker testados com cenários reais de contexto/tool loop, cascatas reduzidas, operação (auth/backup/cache) validada em teste, docs/log atualizados, live reiniciado só após validação.
 
@@ -179,6 +180,7 @@ Organizada por objetivo. Status: DONE = implementado (não necessariamente testa
 | 2026-12-06 | Renomeação de apresentação para **Hermes Free Router** (`hermes-free-router`) | README e docs atualizados; identificadores técnicos preservados | Se quiser renomeação completa (pacote/CLI/UI), planejar passo separado |
 | 2026-12-06 | Testes dos comportamentos novos (`tests/test_new_behaviors.py`, 16 casos) | `py_compile` OK; `pytest -q` 29 passed (13 base + 16). Endpoints `/api/metrics` e `/api/sessions` adicionados. Validação em porta/DB temporários; com confirmação, backup + restart live |
 | 2026-12-06 | Painel de sessões por conversa: `session_id` no SQLite (com migração), `/api/sessions` agregado e `/api/sessions/{chave}`, UI expansível, `session_affinity_header` no `configure-hermes` | `py_compile` OK; `pytest -q` **33 passed**. Testes: agrupamento/detalhe, repasse do cabeçalho, migração do schema e e2e. `.gitignore` + commit; live ainda não reiniciado | Rodar `configure-hermes --dry-run` + backup; reiniciar serviço/Hermes e validar |
+| 2026-12-07 | UI: tabela "Modelos Gratuitos Verificados" com 10 linhas + expandir, filtros (texto/provedor/nível), ordenação (provedor/modelo/níveis) e cores por tier | `pytest -q` **33 passed** (asserções de UI no e2e); validação manual em `127.0.0.1:8790` com DB copiado, console sem erros | Revisar visual no `/ui` do serviço live após o próximo restart |
 
 > Ao registrar, escreva o comando/resultado concreto. Se não testou, escreva "não testado". Se o live está em código antigo, diga isso.
 

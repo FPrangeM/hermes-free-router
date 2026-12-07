@@ -70,9 +70,36 @@
     .ok { color: var(--ok); border-color: rgba(63,185,80,0.4); }
     .warn { color: var(--warn); border-color: rgba(210,153,34,0.4); }
     .err { color: var(--err); border-color: rgba(248,81,73,0.4); }
-    .tier-simple { color: #79c0ff; }
-    .tier-intermediate { color: #d29922; }
-    .tier-complex { color: #d2a8ff; }
+    .tier-simple { color: #79c0ff; background: rgba(121,192,255,0.14); border-color: rgba(121,192,255,0.45); }
+    .tier-intermediate { color: #e3b341; background: rgba(210,153,34,0.16); border-color: rgba(210,153,34,0.5); }
+    .tier-complex { color: #d2a8ff; background: rgba(210,168,255,0.14); border-color: rgba(210,168,255,0.45); }
+    tr.tier-row-simple td:first-child { box-shadow: inset 3px 0 0 #79c0ff; }
+    tr.tier-row-intermediate td:first-child { box-shadow: inset 3px 0 0 #d29922; }
+    tr.tier-row-complex td:first-child { box-shadow: inset 3px 0 0 #d2a8ff; }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    .toolbar input, .toolbar select {
+      background: #0d1117;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 7px 10px;
+      font-size: 0.85rem;
+    }
+    .toolbar input { flex: 1 1 220px; min-width: 180px; }
+    .toolbar .filter-count { color: var(--muted); font-size: 0.8rem; margin-left: auto; }
+    .btn-secondary { background: #30363d; color: var(--text); }
+    .sortable { cursor: pointer; user-select: none; white-space: nowrap; }
+    .sortable:hover { color: var(--text); }
+    .sort-ind { color: var(--accent); font-size: 0.8rem; }
+    .table-footer { display: flex; justify-content: center; margin-top: 12px; }
+    .table-footer button[hidden] { display: none; }
+    .models-row:hover { background: #1c2128; }
     table {
       width: 100%;
       border-collapse: collapse;
@@ -133,12 +160,27 @@
 
   <div class="card">
     <h2 style="margin-top:0;font-size:1.05rem;">Modelos Gratuitos Verificados</h2>
+    <div class="toolbar">
+      <input id="model-filter-q" type="search" placeholder="Filtrar por provedor ou modelo…"
+             oninput="setModelFilter('q', this.value)" />
+      <select id="model-filter-provider" onchange="setModelFilter('provider', this.value)">
+        <option value="">Todos os provedores</option>
+      </select>
+      <select id="model-filter-tier" onchange="setModelFilter('tier', this.value)">
+        <option value="">Todos os níveis</option>
+        <option value="simple">simple</option>
+        <option value="intermediate">intermediate</option>
+        <option value="complex">complex</option>
+      </select>
+      <button class="btn-secondary" onclick="clearModelFilters()">Limpar</button>
+      <span id="models-count" class="filter-count"></span>
+    </div>
     <table>
       <thead>
         <tr>
-          <th>Provedor</th>
-          <th>Modelo</th>
-          <th>Níveis</th>
+          <th class="sortable" data-sort="provider" onclick="sortModels('provider')">Provedor <span class="sort-ind"></span></th>
+          <th class="sortable" data-sort="model" onclick="sortModels('model')">Modelo <span class="sort-ind"></span></th>
+          <th class="sortable" data-sort="tiers" onclick="sortModels('tiers')">Níveis <span class="sort-ind"></span></th>
           <th>Recursos</th>
           <th>Circuito</th>
           <th>Latência EWMA</th>
@@ -148,6 +190,9 @@
       </thead>
       <tbody id="models-body"></tbody>
     </table>
+    <div class="table-footer">
+      <button id="models-toggle" class="btn-secondary" onclick="toggleModels()" hidden></button>
+    </div>
   </div>
 
   <div class="card">
@@ -338,6 +383,136 @@
       }).join('');
     }
 
+    const MODELS_PAGE_SIZE = 10;
+    const TIER_ORDER = { simple: 0, intermediate: 1, complex: 2 };
+    let modelsData = [];
+    let modelsExpanded = false;
+    const modelsSort = { key: null, dir: 1 };
+    const modelsFilters = { q: '', provider: '', tier: '' };
+
+    function tierRank(tiers) {
+      return (tiers || []).reduce((best, t) => Math.max(best, TIER_ORDER[t] ?? -1), -1);
+    }
+
+    function highestTier(tiers) {
+      return (tiers || []).reduce((best, t) =>
+        (TIER_ORDER[t] ?? -1) > (TIER_ORDER[best] ?? -1) ? t : best, '');
+    }
+
+    function tierBadges(tiers) {
+      return [...(tiers || [])]
+        .sort((a, b) => (TIER_ORDER[a] ?? 99) - (TIER_ORDER[b] ?? 99))
+        .map(t => `<span class="badge tier-${esc(t)}">${esc(t)}</span>`).join(' ');
+    }
+
+    function fillProviderFilter() {
+      const select = document.getElementById('model-filter-provider');
+      const current = modelsFilters.provider;
+      const providers = [...new Set(modelsData.map(m => m.provider))]
+        .sort((a, b) => String(a).localeCompare(String(b)));
+      select.innerHTML = '<option value="">Todos os provedores</option>' +
+        providers.map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join('');
+      if (providers.includes(current)) {
+        select.value = current;
+      } else {
+        modelsFilters.provider = '';
+      }
+    }
+
+    function setModelFilter(key, value) {
+      modelsFilters[key] = value;
+      renderModels();
+    }
+
+    function clearModelFilters() {
+      modelsFilters.q = '';
+      modelsFilters.provider = '';
+      modelsFilters.tier = '';
+      document.getElementById('model-filter-q').value = '';
+      document.getElementById('model-filter-provider').value = '';
+      document.getElementById('model-filter-tier').value = '';
+      renderModels();
+    }
+
+    function sortModels(key) {
+      if (modelsSort.key === key) {
+        modelsSort.dir = -modelsSort.dir;
+      } else {
+        modelsSort.key = key;
+        modelsSort.dir = 1;
+      }
+      renderModels();
+    }
+
+    function toggleModels() {
+      modelsExpanded = !modelsExpanded;
+      renderModels();
+    }
+
+    function compareModels(a, b) {
+      let result;
+      if (modelsSort.key === 'tiers') {
+        result = tierRank(a.tiers) - tierRank(b.tiers);
+      } else if (modelsSort.key === 'provider') {
+        result = String(a.provider).localeCompare(String(b.provider));
+      } else {
+        result = String(a.model_id).localeCompare(String(b.model_id));
+      }
+      if (result === 0) result = String(a.model_id).localeCompare(String(b.model_id));
+      return result * modelsSort.dir;
+    }
+
+    function renderModels() {
+      const q = modelsFilters.q.trim().toLowerCase();
+      let rows = modelsData.filter(m => {
+        if (modelsFilters.provider && m.provider !== modelsFilters.provider) return false;
+        if (modelsFilters.tier && !(m.tiers || []).includes(modelsFilters.tier)) return false;
+        if (q && !(`${m.provider} ${m.model_id}`.toLowerCase().includes(q))) return false;
+        return true;
+      });
+      if (modelsSort.key) rows = rows.slice().sort(compareModels);
+
+      const visible = modelsExpanded ? rows : rows.slice(0, MODELS_PAGE_SIZE);
+      const body = document.getElementById('models-body');
+      body.innerHTML = visible.length ? visible.map(m => {
+        const cClass = m.circuit_state === 'closed' ? 'ok' : (m.circuit_state === 'half_open' ? 'warn' : 'err');
+        const caps = [
+          m.supports_tools ? 'tools' : null,
+          m.supports_vision ? 'vision' : null,
+          Math.round(m.context_length / 1024) + 'k'
+        ].filter(Boolean).join(' · ');
+        const tier = highestTier(m.tiers);
+        return `
+          <tr class="models-row${tier ? ' tier-row-' + tier : ''}">
+            <td>${esc(m.provider)}</td>
+            <td class="mono">${esc(m.model_id)}</td>
+            <td>${tierBadges(m.tiers) || '—'}</td>
+            <td class="mono">${caps}</td>
+            <td><span class="badge ${cClass}">${esc(m.circuit_state)}</span></td>
+            <td>${m.ewma_latency_ms} ms</td>
+            <td>${Math.round(m.success_rate * 100)}%</td>
+            <td>${m.total_requests}</td>
+          </tr>
+        `;
+      }).join('') : '<tr><td colspan="8" class="note">Nenhum modelo corresponde aos filtros.</td></tr>';
+
+      document.getElementById('models-count').textContent = rows.length
+        ? `${rows.length} modelo(s)${rows.length > visible.length ? ` — exibindo ${visible.length}` : ''}`
+        : '';
+
+      const toggle = document.getElementById('models-toggle');
+      toggle.hidden = rows.length <= MODELS_PAGE_SIZE;
+      toggle.textContent = modelsExpanded
+        ? `Recolher (mostrar ${MODELS_PAGE_SIZE})`
+        : `Expandir (+${rows.length - MODELS_PAGE_SIZE})`;
+
+      document.querySelectorAll('th[data-sort]').forEach(th => {
+        const active = th.getAttribute('data-sort') === modelsSort.key;
+        th.querySelector('.sort-ind').textContent = active ? (modelsSort.dir === 1 ? '▲' : '▼') : '';
+        th.setAttribute('aria-sort', active ? (modelsSort.dir === 1 ? 'ascending' : 'descending') : 'none');
+      });
+    }
+
     async function syncCatalog() {
       await fetch('/api/sync', { method: 'POST' });
       await refreshAll();
@@ -381,26 +556,9 @@
         </tr>
       `).join('');
 
-      document.getElementById('models-body').innerHTML = mod.models.map(m => {
-        const cClass = m.circuit_state === 'closed' ? 'ok' : (m.circuit_state === 'half_open' ? 'warn' : 'err');
-        const caps = [
-          m.supports_tools ? 'tools' : null,
-          m.supports_vision ? 'vision' : null,
-          Math.round(m.context_length / 1024) + 'k'
-        ].filter(Boolean).join(' · ');
-        return `
-          <tr>
-            <td>${m.provider}</td>
-            <td class="mono">${m.model_id}</td>
-            <td>${m.tiers.join(', ')}</td>
-            <td class="mono">${caps}</td>
-            <td><span class="badge ${cClass}">${m.circuit_state}</span></td>
-            <td>${m.ewma_latency_ms} ms</td>
-            <td>${Math.round(m.success_rate * 100)}%</td>
-            <td>${m.total_requests}</td>
-          </tr>
-        `;
-      }).join('');
+      modelsData = mod.models || [];
+      fillProviderFilter();
+      renderModels();
 
       document.getElementById('metrics-body').innerHTML = met.by_model.map(m => `
         <tr>

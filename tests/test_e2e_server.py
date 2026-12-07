@@ -104,5 +104,11 @@ async def test_fastapi_e2e_auth_paid_block_and_ui(tmp_path: Path) -> None:
                 ui = await api.get("/ui")
                 assert ui.status_code == 200
                 assert "Hermes Auto-Model Router" in ui.text
+                assert 'id="model-filter-provider"' in ui.text
+                assert 'id="model-filter-tier"' in ui.text
+                assert 'data-sort="provider"' in ui.text
+                assert 'data-sort="model"' in ui.text
+                assert 'data-sort="tiers"' in ui.text
+                assert "MODELS_PAGE_SIZE = 10" in ui.text
 
             await engine.close()
