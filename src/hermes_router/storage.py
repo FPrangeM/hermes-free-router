@@ -6,13 +6,18 @@ import json
 import sqlite3
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from hermes_router.config import ProviderConfig
 from hermes_router.models import QuotaSnapshot, RequestAuditRecord
+
+
+def _split_distinct(raw: str | None) -> list[str]:
+    """Split a SQLite GROUP_CONCAT result into a sorted set of non-empty values."""
+    return sorted({part.strip() for part in (raw or "").split(",") if part.strip()})
 
 
 class QuotaStateStore:
@@ -63,6 +68,7 @@ class QuotaStateStore:
 
                 CREATE TABLE IF NOT EXISTS request_logs (
                     request_id TEXT PRIMARY KEY,
+                    session_id TEXT,
                     created_at TEXT NOT NULL,
                     virtual_model TEXT NOT NULL,
                     tier TEXT NOT NULL,
@@ -84,6 +90,17 @@ class QuotaStateStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_req_created ON request_logs(created_at DESC);
                 """
+            )
+            # Migration for databases created before session grouping existed.
+            columns = {
+                row["name"]
+                for row in self._conn.execute("PRAGMA table_info(request_logs)")
+            }
+            if "session_id" not in columns:
+                self._conn.execute("ALTER TABLE request_logs ADD COLUMN session_id TEXT")
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_req_session "
+                "ON request_logs(session_id, created_at DESC)"
             )
             self._conn.commit()
 
@@ -337,15 +354,16 @@ class QuotaStateStore:
             self._conn.execute(
                 """
                 INSERT OR REPLACE INTO request_logs (
-                    request_id, created_at, virtual_model, tier, selected_provider,
+                    request_id, session_id, created_at, virtual_model, tier, selected_provider,
                     selected_model, attempts, fallback_chain_json, status, http_status,
                     latency_ms, ttft_ms, prompt_tokens, completion_tokens,
                     estimated_cost_usd, requires_tools, tool_calls_returned,
                     error_summary, reasons_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     record.request_id,
+                    record.session_id,
                     record.created_at,
                     record.virtual_model,
                     record.tier.value,
@@ -368,6 +386,16 @@ class QuotaStateStore:
             )
             self._conn.commit()
 
+    @staticmethod
+    def _request_dict(row: sqlite3.Row) -> dict[str, Any]:
+        """Normalize a request_logs row for CLI/UI consumption."""
+        item = dict(row)
+        item["fallback_chain"] = json.loads(item.pop("fallback_chain_json", "[]"))
+        item["reasons"] = json.loads(item.pop("reasons_json", "[]"))
+        item["requires_tools"] = bool(item["requires_tools"])
+        item["session_key"] = item.get("session_id") or item["request_id"]
+        return item
+
     def recent_requests(self, limit: int = 50) -> list[dict[str, Any]]:
         """Fetch recent routing decisions for CLI/UI inspection."""
         with self._lock:
@@ -379,14 +407,138 @@ class QuotaStateStore:
                 """,
                 (limit,),
             ).fetchall()
+        return [self._request_dict(row) for row in rows]
+
+    def recent_sessions(self, limit: int = 30) -> list[dict[str, Any]]:
+        """Aggregate request logs per Hermes conversation (session affinity header).
+
+        Requests without a session id fall back to their own request id so they still appear
+        individually instead of being collapsed into one artificial session.
+        """
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT COALESCE(NULLIF(session_id, ''), request_id) AS session_key,
+                       MAX(CASE WHEN session_id IS NOT NULL AND session_id != '' THEN 1 ELSE 0 END)
+                           AS has_session,
+                       COUNT(*) AS interactions,
+                       MIN(created_at) AS first_at,
+                       MAX(created_at) AS last_at,
+                       SUM(CASE WHEN status = 'ok' THEN 1 ELSE 0 END) AS ok,
+                       SUM(CASE WHEN status != 'ok' THEN 1 ELSE 0 END) AS not_ok,
+                       COALESCE(AVG(latency_ms), 0.0) AS avg_latency_ms,
+                       COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS tokens,
+                       GROUP_CONCAT(DISTINCT selected_provider) AS providers,
+                       GROUP_CONCAT(DISTINCT selected_model) AS models,
+                       GROUP_CONCAT(DISTINCT tier) AS tiers
+                FROM request_logs
+                GROUP BY session_key
+                ORDER BY last_at DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [
+            {
+                "session_key": row["session_key"],
+                "has_session": bool(row["has_session"]),
+                "interactions": int(row["interactions"]),
+                "first_at": row["first_at"],
+                "last_at": row["last_at"],
+                "ok": int(row["ok"] or 0),
+                "not_ok": int(row["not_ok"] or 0),
+                "avg_latency_ms": round(float(row["avg_latency_ms"]), 1),
+                "tokens": int(row["tokens"]),
+                "providers": _split_distinct(row["providers"]),
+                "models": _split_distinct(row["models"]),
+                "tiers": _split_distinct(row["tiers"]),
+            }
+            for row in rows
+        ]
+
+    def session_requests(self, session_key: str, limit: int = 200) -> list[dict[str, Any]]:
+        """Return the individual interactions that belong to one conversation."""
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT * FROM request_logs
+                WHERE COALESCE(NULLIF(session_id, ''), request_id) = ?
+                ORDER BY created_at ASC
+                LIMIT ?
+                """,
+                (session_key, limit),
+            ).fetchall()
+        return [self._request_dict(row) for row in rows]
+
+    def model_metrics(self, days: int = 14) -> list[dict[str, Any]]:
+        """Aggregate routing metrics per provider/model for the last `days` days."""
+        since = (datetime.now(timezone.utc) - timedelta(days=max(1, days) - 1)).strftime("%Y-%m-%d")
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT selected_provider AS provider,
+                       selected_model AS model,
+                       COUNT(*) AS requests,
+                       SUM(CASE WHEN status = 'ok' THEN 1 ELSE 0 END) AS ok,
+                       COALESCE(AVG(latency_ms), 0.0) AS avg_latency_ms,
+                       COALESCE(MAX(latency_ms), 0.0) AS max_latency_ms,
+                       COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+                       COALESCE(SUM(completion_tokens), 0) AS completion_tokens
+                FROM request_logs
+                WHERE substr(created_at, 1, 10) >= ?
+                GROUP BY selected_provider, selected_model
+                ORDER BY requests DESC
+                """,
+                (since,),
+            ).fetchall()
         out: list[dict[str, Any]] = []
-        for row in rows:
-            item = dict(row)
-            item["fallback_chain"] = json.loads(item.pop("fallback_chain_json", "[]"))
-            item["reasons"] = json.loads(item.pop("reasons_json", "[]"))
-            item["requires_tools"] = bool(item["requires_tools"])
-            out.append(item)
+        for r in rows:
+            requests = int(r["requests"])
+            ok = int(r["ok"] or 0)
+            out.append(
+                {
+                    "provider": r["provider"],
+                    "model": r["model"],
+                    "requests": requests,
+                    "ok": ok,
+                    "success_rate": round(ok / requests, 4) if requests else 0.0,
+                    "avg_latency_ms": round(float(r["avg_latency_ms"]), 1),
+                    "max_latency_ms": round(float(r["max_latency_ms"]), 1),
+                    "prompt_tokens": int(r["prompt_tokens"]),
+                    "completion_tokens": int(r["completion_tokens"]),
+                    "tokens": int(r["prompt_tokens"]) + int(r["completion_tokens"]),
+                }
+            )
         return out
+
+    def daily_metrics(self, days: int = 21) -> list[dict[str, Any]]:
+        """Return per-day aggregates (UTC dates) for the last `days` days."""
+        since = (datetime.now(timezone.utc) - timedelta(days=max(1, days) - 1)).strftime("%Y-%m-%d")
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT substr(created_at, 1, 10) AS day,
+                       COUNT(*) AS requests,
+                       SUM(CASE WHEN status = 'ok' THEN 1 ELSE 0 END) AS ok,
+                       COALESCE(AVG(latency_ms), 0.0) AS avg_latency_ms,
+                       COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS tokens
+                FROM request_logs
+                WHERE substr(created_at, 1, 10) >= ?
+                GROUP BY day
+                ORDER BY day
+                """,
+                (since,),
+            ).fetchall()
+        return [
+            {
+                "day": r["day"],
+                "requests": int(r["requests"]),
+                "ok": int(r["ok"] or 0),
+                "avg_latency_ms": round(float(r["avg_latency_ms"]), 1),
+                "tokens": int(r["tokens"]),
+            }
+            for r in rows
+        ]
 
     def summary_stats(self) -> dict[str, Any]:
         """Return aggregate usage stats (requests, tokens, failures, zero cost)."""

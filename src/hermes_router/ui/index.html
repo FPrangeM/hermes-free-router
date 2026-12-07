@@ -93,6 +93,10 @@
     }
     .bar-fill { background: var(--accent); height: 100%; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.82rem; }
+    .note { color: var(--muted); font-size: 0.8rem; margin-top: 6px; }
+    .session-row:hover { background: #1c2128; }
+    .session-detail > td { background: #0f141a; padding: 12px 14px; }
+    .session-detail table { font-size: 0.82rem; }
   </style>
 </head>
 <body>
@@ -147,6 +151,61 @@
   </div>
 
   <div class="card">
+    <h2 style="margin-top:0;font-size:1.05rem;">Desempenho por Modelo</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Provedor</th>
+          <th>Modelo</th>
+          <th>Requisições</th>
+          <th>Sucesso</th>
+          <th>Latência Média</th>
+          <th>Latência Máx.</th>
+          <th>Tokens</th>
+        </tr>
+      </thead>
+      <tbody id="metrics-body"></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0;font-size:1.05rem;">Comparativo — Hoje vs mesmo dia da semana passada</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Dia (UTC)</th>
+          <th>Requisições</th>
+          <th>OK</th>
+          <th>Latência Média</th>
+          <th>Tokens</th>
+        </tr>
+      </thead>
+      <tbody id="day-compare-body"></tbody>
+    </table>
+    <div id="day-compare-note" class="note"></div>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0;font-size:1.05rem;">Sessões do Hermes</h2>
+    <div id="sessions-note" class="note"></div>
+    <table>
+      <thead>
+        <tr>
+          <th></th>
+          <th>Sessão</th>
+          <th>Modelos utilizados</th>
+          <th>Interações</th>
+          <th>Período (UTC)</th>
+          <th>Sucesso</th>
+          <th>Latência Média</th>
+          <th>Tokens</th>
+        </tr>
+      </thead>
+      <tbody id="sessions-body"></tbody>
+    </table>
+  </div>
+
+  <div class="card">
     <h2 style="margin-top:0;font-size:1.05rem;">Histórico Recente de Roteamento</h2>
     <table>
       <thead>
@@ -171,20 +230,132 @@
       return Math.min(100, Math.round((used / limit) * 100));
     }
 
+    function badgeForStatus(status) {
+      return status === 'ok' ? 'ok' : 'err';
+    }
+
+    function esc(value) {
+      return String(value ?? '').replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[c]));
+    }
+
+    function shortKey(key) {
+      return key.length > 14 ? key.slice(0, 12) + '…' : key;
+    }
+
+    function fmtClock(iso) {
+      return (iso || '').slice(11, 19) + ' UTC';
+    }
+
+    function fmtRange(first, last) {
+      const a = (first || '').slice(11, 16);
+      const b = (last || '').slice(11, 16);
+      return a === b ? `${a} UTC` : `${a}–${b} UTC`;
+    }
+
+    let sessionsData = { sessions: [] };
+    const sessionDetails = new Map();
+    let openSessionKey = null;
+
+    document.getElementById('sessions-body').addEventListener('click', (ev) => {
+      const row = ev.target.closest('tr[data-session-key]');
+      if (row) toggleSession(row.getAttribute('data-session-key'));
+    });
+
+    async function toggleSession(key) {
+      if (openSessionKey === key) {
+        openSessionKey = null;
+        renderSessions();
+        return;
+      }
+      openSessionKey = key;
+      if (!sessionDetails.has(key)) {
+        try {
+          const res = await fetch('/api/sessions/' + encodeURIComponent(key));
+          if (res.ok) sessionDetails.set(key, await res.json());
+        } catch (_) { /* mantém "carregando"; o próximo refresh tenta de novo */ }
+      }
+      renderSessions();
+    }
+
+    function renderSessionDetail(session) {
+      const detail = sessionDetails.get(session.session_key);
+      if (!detail) return '<div class="note">Carregando interações…</div>';
+      const reqs = detail.requests || [];
+      const rows = reqs.map(r => `
+        <tr>
+          <td class="mono">${fmtClock(r.created_at)}</td>
+          <td><span class="badge tier-${esc(r.tier)}">${esc(r.tier)}</span></td>
+          <td class="mono">${esc(r.selected_provider)} / ${esc(r.selected_model)}</td>
+          <td><span class="badge ${badgeForStatus(r.status)}">${esc(r.status)} (${r.http_status})</span></td>
+          <td>${r.attempts}</td>
+          <td>${r.latency_ms} ms</td>
+          <td>${r.ttft_ms != null ? r.ttft_ms + ' ms' : '—'}</td>
+          <td>${(r.prompt_tokens || 0).toLocaleString()} + ${(r.completion_tokens || 0).toLocaleString()}</td>
+          <td class="mono">${esc((r.reasons || []).join(', '))}</td>
+        </tr>`).join('');
+      return `
+        <div class="note">Interações da sessão <span class="mono">${esc(session.session_key)}</span> — ${reqs.length} requisição(ões), em ordem cronológica.</div>
+        <table>
+          <thead>
+            <tr>
+              <th>Horário</th><th>Nível</th><th>Modelo</th><th>Status</th><th>Tent.</th>
+              <th>Latência</th><th>TTFT</th><th>Tokens (in + out)</th><th>Motivos</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>`;
+    }
+
+    function renderSessions() {
+      const sessions = sessionsData.sessions || [];
+      const note = document.getElementById('sessions-note');
+      note.textContent = sessions.some(s => s.has_session)
+        ? ''
+        : 'Nenhuma conversa identificada ainda: rode configure-hermes para o Hermes enviar o cabeçalho de sessão.';
+      document.getElementById('sessions-body').innerHTML = sessions.map(s => {
+        const expanded = s.session_key === openSessionKey;
+        const label = s.has_session ? shortKey(s.session_key) : 'sem sessão';
+        const title = s.has_session ? s.session_key : 'Requisição sem cabeçalho de sessão: ' + s.session_key;
+        const tiers = (s.tiers || []).map(t => `<span class="badge tier-${esc(t)}">${esc(t)}</span>`).join(' ');
+        const rows = `
+          <tr class="session-row" data-session-key="${esc(s.session_key)}">
+            <td>${expanded ? '▾' : '▸'}</td>
+            <td class="mono" title="${esc(title)}">${esc(label)}${tiers ? '<br>' + tiers : ''}</td>
+            <td class="mono">${(s.models || []).map(esc).join('<br>') || '—'}</td>
+            <td>${s.interactions}</td>
+            <td class="mono">${fmtRange(s.first_at, s.last_at)}</td>
+            <td><span class="badge ${s.not_ok ? 'warn' : 'ok'}">${s.ok}/${s.interactions}</span></td>
+            <td>${s.avg_latency_ms} ms</td>
+            <td>${(s.tokens || 0).toLocaleString()}</td>
+          </tr>`;
+        if (!expanded) return rows;
+        return rows + `
+          <tr class="session-detail">
+            <td colspan="8">${renderSessionDetail(s)}</td>
+          </tr>`;
+      }).join('');
+    }
+
     async function syncCatalog() {
       await fetch('/api/sync', { method: 'POST' });
       await refreshAll();
     }
 
     async function refreshAll() {
-      const [ovRes, modRes, histRes] = await Promise.all([
+      const [ovRes, modRes, histRes, metRes, sesRes] = await Promise.all([
         fetch('/api/overview'),
         fetch('/api/models'),
-        fetch('/api/history?limit=30')
+        fetch('/api/history?limit=30'),
+        fetch('/api/metrics?days=14'),
+        fetch('/api/sessions?limit=30')
       ]);
       const ov = await ovRes.json();
       const mod = await modRes.json();
       const hist = await histRes.json();
+      const met = await metRes.json() || {};
+      const ses = await sesRes.json() || {};
 
       const s = ov.summary;
       const totalTok = (s.total_prompt_tokens || 0) + (s.total_completion_tokens || 0);
@@ -231,13 +402,46 @@
         `;
       }).join('');
 
+      document.getElementById('metrics-body').innerHTML = met.by_model.map(m => `
+        <tr>
+          <td>${m.provider}</td>
+          <td class="mono">${m.model}</td>
+          <td>${m.requests}</td>
+          <td>${Math.round((m.success_rate || 0) * 100)}%</td>
+          <td>${m.avg_latency_ms} ms</td>
+          <td>${m.max_latency_ms} ms</td>
+          <td>${m.tokens.toLocaleString()}</td>
+        </tr>
+      `).join('');
+
+      const todayStr = met.today;
+      const lastWeekStr = met.last_week_same_day;
+      const rows = [];
+      if (todayStr) rows.push({ label: 'Hoje (UTC)', ...todayStr });
+      if (lastWeekStr) rows.push({ label: 'Semana passada (mesmo dia)', ...lastWeekStr });
+      document.getElementById('day-compare-body').innerHTML = rows.map(r => `
+        <tr>
+          <td class="mono">${r.label}</td>
+          <td>${r.requests}</td>
+          <td>${r.ok}</td>
+          <td>${r.avg_latency_ms} ms</td>
+          <td>${r.tokens}</td>
+        </tr>
+      `).join('');
+      document.getElementById('day-compare-note').textContent = rows.length
+        ? 'Comparação do dia atual com o mesmo dia da semana anterior.'
+        : 'Sem dados suficientes para comparação diária.';
+
+      sessionsData = ses;
+      renderSessions();
+
       document.getElementById('history-body').innerHTML = hist.requests.map(r => `
         <tr>
           <td class="mono">${r.created_at.slice(11, 19)} UTC</td>
           <td><span class="badge tier-${r.tier}">${r.tier}</span></td>
           <td class="mono">${r.selected_provider} / ${r.selected_model}</td>
           <td>${r.attempts}</td>
-          <td><span class="badge ${r.status === 'ok' ? 'ok' : 'err'}">${r.status} (${r.http_status})</span></td>
+          <td><span class="badge ${badgeForStatus(r.status)}">${r.status} (${r.http_status})</span></td>
           <td>${r.latency_ms} ms</td>
           <td>${(r.prompt_tokens || 0) + (r.completion_tokens || 0)}</td>
           <td class="mono">${(r.reasons || []).join(', ')}</td>

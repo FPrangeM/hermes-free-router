@@ -10,6 +10,7 @@ from typing import Any
 import yaml
 
 from hermes_router.config import (
+    HERMES_SESSION_HEADER,
     RouterConfig,
     default_config_path,
     default_router_env_path,
@@ -116,6 +117,8 @@ def configure_hermes(
         "base_url": base_url,
         "key_env": "CUSTOM_API_KEY",
         "api_mode": "chat_completions",
+        # Opt-in header so the router can group requests by Hermes conversation.
+        "session_affinity_header": HERMES_SESSION_HEADER,
     }
     updated["providers"] = providers_section
 

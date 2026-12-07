@@ -25,6 +25,18 @@ uv run hermes-router classify "Depurar race condition em Python asyncio" --tools
 Com o servidor ativo (`serve` ou `systemd`), acesse:
 - `http://127.0.0.1:8787/ui`
 
+### Painel de sessões por conversa
+A tabela **Sessões do Hermes** mostra uma linha por conversa (interações, modelos, tiers, sucesso, latência média e tokens). Clique na linha para expandir e ver cada interação (horário, modelo, status, tentativas, latência, TTFT, tokens e motivos).
+
+Para o agrupamento funcionar, o Hermes precisa enviar o cabeçalho `x-hermes-router-session`. O `configure-hermes` atual declara isso automaticamente:
+
+```bash
+uv run hermes-router configure-hermes --dry-run   # confira o preview
+uv run hermes-router configure-hermes             # aplica com backup
+```
+
+Depois, reinicie as sessões do Hermes para que o novo cabeçalho passe a ser enviado. Requisições antigas (sem `session_id`) continuam visíveis como sessões isoladas — o log não é reescrito.
+
 ## Gerenciamento via `systemd --user` (Fedora)
 
 ```bash
@@ -53,3 +65,7 @@ Edite `~/.config/hermes-router/config.yaml`:
    uv run hermes-router restore-hermes
    ```
    Isso restaura imediatamente o arquivo `~/.hermes/config.yaml.bak.*` mais recente.
+5. **Painel mostra cada request como uma sessão separada:**
+   - O Hermes ainda não está enviando `x-hermes-router-session`. Rode `configure-hermes` (idealmente `--dry-run` primeiro) e reinicie as sessões do Hermes. As sessões já encerradas permanecem com o histórico antigo.
+6. **`/api/sessions/...` retorna 404:**
+   - A chave pode ter sido agregada a outra sessão ou o log foi podado; confira a lista em `/api/sessions` e use a chave exibida na tabela.

@@ -31,14 +31,15 @@
 | Item | Status | Evidência / observação |
 |---|---|---|
 | Build (`py_compile`) | OK | Módulos compile, incluindo `proxy.py` |
-| Suíte existente | 13 passed | `pytest -q` (não inclui os novos testes ainda) |
+| Suíte existente | 33 passed (13 + 16 novos + 1 endpoints + 3 sessões) | `pytest -q` inclui `tests/test_new_behaviors.py` e `tests/test_metrics_endpoints.py` |
+| Painel de sessões | DONE e testado | `/api/sessions` + `/api/sessions/{chave}`; `session_id` no SQLite; UI expansível |
 | Docs de guia | Criação | `PROJECT_GUIDE.md` criado nesta sessão |
 | Roadmap | Criação | Este arquivo |
-| Git/CI | Pendente | Confirmar se há repo; se não, inicializar e primeiro commit |
+| Git/CI | PARCIAL | 1 commit inicial; `.gitignore` + commit das mudanças desta sessão; sem remote/CI |
 | Serviço live | Verificar | Não reiniciado nesta sessão; pode estar em código antigo. Só reiniciar após testes/backup |
 | Backup antes de mudança | Atenção | Fazer backup de `~/.hermes/config.yaml`, `.env` e `router.db*` |
 
-### Mudanças aplicadas no disco nesta sessão (ainda sem testes novos)
+### Mudanças aplicadas no disco nesta sessão (com endpoints API)
 
 1. **`proxy.py` — build e lógica**
    - Correção de indentação que causava `SyntaxError` em `proxy.py:447` (bloco de falha fora do `try`).
@@ -65,11 +66,11 @@ Objetivo: garantir que qualquer mudança possa ser testada, revertida e aplicada
 | # | Tarefa | Status | Evidência/Próximo |
 |---|---|---|---|
 | 0.1 | Corrigir `proxy.py` (indentação) e compilar | DONE | `py_compile` OK |
-| 0.2 | Suíte verde | DONE (13 passando) | Suíte existente; falha em cobrir novos comportamentos |
-| 0.3 | Testes dos gates/classificador/ranker | PENDENTE | Escrever 4-6 testes (ver 4) |
+| 0.2 | Suíte verde | DONE (33 passando) | 13 base + 16 novos + 1 endpoints + 3 sessões/migração |
+| 0.3 | Testes dos gates/classificador/ranker | DONE (16 casos) | `tests/test_new_behaviors.py`; 33 passed |
 | 0.4 | Backup de config/DB antes de qualquer restart | PENDENTE | Rotina em 5 |
 | 0.5 | Validar em porta/DB temporários | PENDENTE | Não mexer no live até validar |
-| 0.6 | Git (se não houver) + `.gitignore` + primeiro commit | PENDENTE | Confirmar `git status`; se não há repo, inicializar; commit com mensagem clara |
+| 0.6 | Git (se não houver) + `.gitignore` + primeiro commit | PARCIAL | Repo com 1 commit; `.gitignore` e commit desta sessão feitos, sem remote/CI |
 | 0.7 | CI com `pytest` (se houver repo/remote) | PENDENTE | PR/push → pytest |
 | 0.8 | Atualizar `docs/ROADMAP.md` após cada item | EM ANDAMENTO | Este arquivo |
 
@@ -85,10 +86,10 @@ Organizada por objetivo. Status: DONE = implementado (não necessariamente testa
 
 | # | Tarefa | Status | Notas/Evidência |
 |---|---|---|---|
-| 1.1 | Gate non-streaming de completude (vazio/`length`/filtro/tool inválida) + failover | DONE (código), teste PENDENTE | `_completion_gate`; falha 422 e continua para próximo |
-| 1.2 | Telemetria `degraded` em stream | DONE (código), teste PENDENTE | `status=degraded`, `error_summary`; sem reverter |
-| 1.3 | Classificador: contexto total + tool loop → escalona | DONE (código), teste PENDENTE | `classify_request`; limiares iniciais |
-| 1.4 | Ranker: penalidade para modelo não capaz em complexo | DONE (código), teste PENDENTE | Só afeta ordenação |
+| 1.1 | Gate non-streaming de completude (vazio/`length`/filtro/tool inválida) + failover | DONE e testado (7 casos + failover) | `_completion_gate`; 422 e continua; teste integração com failover |
+| 1.2 | Telemetria `degraded` em stream | DONE e testado (2 casos: `length`/vazio) | `status=degraded`, `error_summary`; sem reverter; conteúdo parcial entregue |
+| 1.3 | Classificador: contexto total + tool loop → escalona | DONE e testado (33k/133k tokens, 1/32 eventos) | `classify_request`; limiares iniciais |
+| 1.4 | Ranker: penalidade para modelo não capaz em complexo | DONE e testado (affinity cap 0.25) | Só afeta ordenação; não é restrição dura |
 | 1.5 | Failover limitado (cap de tentativas/tempo) e erro claro | PENDENTE | Evitar storm de 18 tentativas |
 | 1.6 | Pré-filtro de compatibilidade (data policy, tool-only, reasoning, modelo de treinamento) | PENDENTE | Evitar 404/data policy e failures desnecessárias |
 | 1.7 | TPM com estimativa conservadora (input+output) | PENDENTE | Atualizar storage/UI se possível |
@@ -125,6 +126,7 @@ Organizada por objetivo. Status: DONE = implementado (não necessariamente testa
 | 1.23 | "Por que este modelo?" na CLI/UI | PENDENTE | Ajuda a depurar escolha |
 | 1.24 | `sticky_tool_loop_turns` deprecado: remover ou documentar | PARCIAL | Mantido por compat; sugestão de remoção em versão com release notes |
 | 1.25 | Teste/verificação do fluxo de downgrade de tier (complex → intermediário) | PENDENTE | Importante para não exagerar |
+| 1.26 | Painel por sessão do Hermes (uma linha por conversa + detalhe por interação) | DONE e testado | `session_id` via `session_affinity_header`; `/api/sessions`, `/api/sessions/{chave}`; UI expansível; 3 testes + e2e |
 
 **Critério de aceite da Fase 1 (resumido):** gate de resposta testado (non-stream e stream), classificador/ranker testados com cenários reais de contexto/tool loop, cascatas reduzidas, operação (auth/backup/cache) validada em teste, docs/log atualizados, live reiniciado só após validação.
 
@@ -175,6 +177,8 @@ Organizada por objetivo. Status: DONE = implementado (não necessariamente testa
 | 2026-12-06 | Gate non-streaming, telemetria `degraded` em stream, classifier escalation, ranker penalty, timeout 300s | Código compilado; suíte existente passa (13) | Adicionar testes dos novos comportamentos |
 | 2026-12-06 | Docs: `PROJECT_GUIDE.md` + `ROADMAP.md` | Arquivos criados; README link | Próxima sessão: testes + validação segura |
 | 2026-12-06 | Renomeação de apresentação para **Hermes Free Router** (`hermes-free-router`) | README e docs atualizados; identificadores técnicos preservados | Se quiser renomeação completa (pacote/CLI/UI), planejar passo separado |
+| 2026-12-06 | Testes dos comportamentos novos (`tests/test_new_behaviors.py`, 16 casos) | `py_compile` OK; `pytest -q` 29 passed (13 base + 16). Endpoints `/api/metrics` e `/api/sessions` adicionados. Validação em porta/DB temporários; com confirmação, backup + restart live |
+| 2026-12-06 | Painel de sessões por conversa: `session_id` no SQLite (com migração), `/api/sessions` agregado e `/api/sessions/{chave}`, UI expansível, `session_affinity_header` no `configure-hermes` | `py_compile` OK; `pytest -q` **33 passed**. Testes: agrupamento/detalhe, repasse do cabeçalho, migração do schema e e2e. `.gitignore` + commit; live ainda não reiniciado | Rodar `configure-hermes --dry-run` + backup; reiniciar serviço/Hermes e validar |
 
 > Ao registrar, escreva o comando/resultado concreto. Se não testou, escreva "não testado". Se o live está em código antigo, diga isso.
 
@@ -192,9 +196,9 @@ Organizada por objetivo. Status: DONE = implementado (não necessariamente testa
 
 ### Próximos 3 passos (atualizar a cada sessão)
 
-1. **Testes dos novos comportamentos:** gate non-streaming (vazio/`length`/tool inválida/failover), stream `degraded` (vazio/truncado), classificador com contexto longo e tool loop, ranker com modelo não capaz em complexo. Só depois continuar.
-2. **Validação segura:** backup de config/DB, instância de teste em porta/DB temporários; se tudo verde, considerar backup + restart do live e verificar `status`/`history`.
-3. **Controle de versão/CI:** git (se não houver), `.gitignore`, primeiro commit; CI com `pytest` se houver remote/action. Depois ir para failover limitado/pré-filtro de compatibilidade.
+1. **Ativar o agrupamento no live:** backup de `~/.hermes/config.yaml`, `~/.hermes/.env` e `router.db*`; `configure-hermes --dry-run`, aplicar, reiniciar `hermes-router.service` e as sessões do Hermes; verificar `/ui` e `/api/sessions`.
+2. **Failover limitado e pré-filtro de compatibilidade** (1.5/1.6): cap de tentativas/tempo e filtro de data policy/tool-only/reasoning para reduzir cascatas.
+3. **Retenção e CI:** prune do SQLite, lint/type checking e, se houver remote, CI com `pytest`. Depois: cache de chave e sync de catálogo em background.
 
 ### Comandos úteis
 

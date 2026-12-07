@@ -291,7 +291,7 @@ class RouterEngine:
         return classification, ranked, rejected
 
     async def execute_non_streaming(
-        self, payload: dict[str, Any]
+        self, payload: dict[str, Any], session_id: str | None = None
     ) -> tuple[dict[str, Any], RequestAuditRecord]:
         """Execute a non-streaming completion with automatic cross-provider failover."""
         req_id = str(uuid.uuid4())
@@ -487,6 +487,7 @@ class RouterEngine:
                 total_ms = (time.perf_counter() - started) * 1000.0
                 audit = RequestAuditRecord(
                     request_id=req_id,
+                    session_id=session_id,
                     created_at=datetime.now(timezone.utc).isoformat(),
                     virtual_model=virtual_model,
                     tier=classification.tier,
@@ -511,6 +512,7 @@ class RouterEngine:
             total_ms = (time.perf_counter() - started) * 1000.0
             fail_audit = RequestAuditRecord(
                 request_id=req_id,
+                session_id=session_id,
                 created_at=datetime.now(timezone.utc).isoformat(),
                 virtual_model=virtual_model,
                 tier=classification.tier,
@@ -536,7 +538,7 @@ class RouterEngine:
             self._clear_active(req_id)
 
     async def execute_streaming(
-        self, payload: dict[str, Any]
+        self, payload: dict[str, Any], session_id: str | None = None
     ) -> tuple[AsyncIterator[bytes], dict[str, str]]:
         """Open upstream SSE stream with pre-first-chunk failover before sending headers to client."""
         req_id = str(uuid.uuid4())
@@ -752,6 +754,7 @@ class RouterEngine:
                     self.store.log_request(
                         RequestAuditRecord(
                             request_id=req_id,
+                            session_id=session_id,
                             created_at=datetime.now(timezone.utc).isoformat(),
                             virtual_model=virtual_model,
                             tier=classification.tier,
@@ -786,6 +789,7 @@ class RouterEngine:
         self.store.log_request(
             RequestAuditRecord(
                 request_id=req_id,
+                session_id=session_id,
                 created_at=datetime.now(timezone.utc).isoformat(),
                 virtual_model=virtual_model,
                 tier=classification.tier,

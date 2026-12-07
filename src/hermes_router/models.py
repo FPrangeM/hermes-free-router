@@ -94,6 +94,7 @@ class RequestAuditRecord(BaseModel):
     """Metadata-only log entry for routing observability (no raw prompt bodies)."""
 
     request_id: str
+    session_id: str | None = None
     created_at: str
     virtual_model: str
     tier: ComplexityTier

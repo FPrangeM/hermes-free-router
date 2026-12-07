@@ -6,18 +6,44 @@ import asyncio
 import contextlib
 import hmac
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 
-from hermes_router.config import RouterConfig, default_router_env_path, load_config
+from hermes_router.config import (
+    HERMES_SESSION_HEADER,
+    RouterConfig,
+    default_router_env_path,
+    load_config,
+)
 from hermes_router.proxy import FailoverExhaustedError, RouterEngine
 from hermes_router.secrets import SecretStore
 from hermes_router.storage import QuotaStateStore
 
 _UI_PATH = Path(__file__).resolve().parent / "ui" / "index.html"
+
+# Hermes only forwards an affinity header when the provider entry declares
+# `session_affinity_header`; accept a few common aliases so manual/other clients work too.
+_SESSION_HEADER_CANDIDATES = (
+    HERMES_SESSION_HEADER,
+    "x-hermes-session",
+    "x-session-id",
+)
+
+
+def _session_key_from_request(request: Request) -> str | None:
+    """Return a bounded, opaque conversation key from request headers (never the prompt)."""
+    for header in _SESSION_HEADER_CANDIDATES:
+        raw = request.headers.get(header)
+        if raw is None:
+            continue
+        value = raw.strip()[:200]
+        if value:
+            return value
+    return None
 
 
 def create_app(
@@ -119,15 +145,20 @@ def create_app(
             raise HTTPException(status_code=400, detail="Payload must include messages list")
 
         is_stream = bool(payload.get("stream", False))
+        session_key = _session_key_from_request(request)
         try:
             if is_stream:
-                stream_gen, headers = await router_engine.execute_streaming(payload)
+                stream_gen, headers = await router_engine.execute_streaming(
+                    payload, session_id=session_key
+                )
                 return StreamingResponse(
                     stream_gen,
                     media_type="text/event-stream",
                     headers=headers,
                 )
-            data, audit = await router_engine.execute_non_streaming(payload)
+            data, audit = await router_engine.execute_non_streaming(
+                payload, session_id=session_key
+            )
             return JSONResponse(
                 content=data,
                 headers={
@@ -216,6 +247,51 @@ def create_app(
     @app.get("/api/history")
     async def api_history(limit: int = 50) -> dict[str, Any]:
         return {"requests": db_store.recent_requests(limit=max(1, min(200, limit)))}
+
+    @app.get("/api/sessions")
+    async def api_sessions(limit: int = 30) -> dict[str, Any]:
+        """List recent Hermes conversations aggregated by session affinity header."""
+        limit = max(1, min(200, limit))
+        return {"sessions": db_store.recent_sessions(limit=limit)}
+
+    @app.get("/api/sessions/{session_key}")
+    async def api_session_detail(session_key: str, limit: int = 200) -> dict[str, Any]:
+        """Return the individual interactions of one Hermes conversation."""
+        key = session_key.strip()
+        if not key or len(key) > 200:
+            raise HTTPException(status_code=400, detail="Invalid session key")
+        limit = max(1, min(500, limit))
+        requests = db_store.session_requests(key, limit=limit)
+        if not requests:
+            raise HTTPException(status_code=404, detail="Session not found")
+        return {"session_key": key, "requests": requests}
+
+    @app.get("/api/metrics")
+    async def api_metrics(days: int = 14) -> dict[str, Any]:
+        """Aggregate routing metrics for the dashboard and day-over-day comparisons."""
+        days = max(1, min(90, days))
+        summary = db_store.summary_stats()
+        model_rows = db_store.model_metrics(days=days)
+        daily = db_store.daily_metrics(days=days)
+
+        today = datetime.now(timezone.utc).date()
+        last_week = today - timedelta(days=7)
+
+        def _day_stats(day_iso: str) -> dict[str, Any] | None:
+            for row in daily:
+                if row["day"] == day_iso:
+                    return row
+            return None
+
+        return {
+            "window_days": days,
+            "summary": summary,
+            "by_model": model_rows,
+            "daily": daily,
+            "today": _day_stats(today.isoformat()),
+            "last_week_same_day": _day_stats(last_week.isoformat()),
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+        }
 
     @app.post("/api/sync")
     async def api_sync() -> dict[str, Any]:

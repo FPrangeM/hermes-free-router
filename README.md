@@ -14,7 +14,7 @@ Roteador inteligente de LLMs para o **Hermes Agent**, projetado para selecionar 
 - **Integração direta com o Hermes Agent**: lê suas chaves e modelos já cadastrados em `~/.hermes/.env`, `~/.hermes/config.yaml` e `~/.hermes/auth.json` sem modificar o código-fonte do Hermes.
 - **Controle local de cotas e Circuit Breaker (SQLite WAL)**: rastreia RPM, TPM e RPD respeitando o fuso de reset de cada provedor (`UTC` no OpenRouter, `America/Los_Angeles` no Google AI Studio) sem presumir endpoints externos de consulta de saldo.
 - **Failover invisível pré-stream**: detecta erros HTTP (`402`, `429`, `5xx`) e frames SSE de erro antes de enviar o primeiro token ao Hermes.
-- **Dashboard Web e CLI** em `http://127.0.0.1:8787/ui`.
+- **Dashboard Web e CLI** em `http://127.0.0.1:8787/ui`, com visão por sessão do Hermes: uma linha por conversa e, ao expandir, os modelos/métricas de cada interação.
 
 ## Instalação Rápida (Fedora + `uv`)
 
@@ -44,6 +44,8 @@ uv run hermes-router configure-hermes --dry-run
 uv run hermes-router configure-hermes
 ```
 
+> O `configure-hermes` também declara `session_affinity_header: x-hermes-router-session` no provedor local. É esse cabeçalho (opaco, sem conteúdo de prompt) que permite ao painel agrupar as requisições por conversa do Hermes. Configurações antigas precisam rodar o comando novamente e reiniciar as sessões do Hermes para passar a enviar o cabeçalho.
+
 4. Inicie o roteador manualmente ou via `systemd --user`:
 
 ```bash
@@ -71,7 +73,7 @@ uv run hermes-router restore-hermes
 
 ## Status e documentação viva
 
-O projeto **hermes-free-router** está em evolução. A fase 0 (build/testes) e as primeiras mudanças da fase 1 estão no disco; a suíte atual passa 13 testes, mas os testes novos dos comportamentos recentes ainda estão pendentes. O serviço pode estar rodando código anterior ao disco — não reinicie antes de `pytest` e backup.
+O projeto **hermes-free-router** está em evolução. A fase 0 (build/testes) está concluída e as mudanças da fase 1 têm testes: a suíte passa 33 testes (13 base + 16 novos + 1 de endpoints + 3 de sessões/migração). O serviço pode estar rodando código anterior ao disco — não reinicie antes de `pytest` e backup.
 
 - [Guia do Projeto](docs/PROJECT_GUIDE.md) — o que é, como funciona, o que é bom, limitações e operação segura.
 - [Roadmap de evolução](docs/ROADMAP.md) — fases, status, métricas e log de avanço, atualizado a cada sessão. É a referência para saber o que vem a seguir.

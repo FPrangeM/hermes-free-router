@@ -12,6 +12,11 @@ from pydantic import BaseModel, Field
 from hermes_router.models import CandidateModel, ComplexityTier
 
 
+# Header Hermes must send (via `session_affinity_header`) so the router can group
+# requests by conversation without logging prompt content.
+HERMES_SESSION_HEADER = "x-hermes-router-session"
+
+
 def default_config_path() -> Path:
     """Return the default user config path (~/.config/hermes-router/config.yaml)."""
     env_override = os.environ.get("HERMES_ROUTER_CONFIG")

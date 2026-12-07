@@ -4,8 +4,8 @@
 
 - **Última atualização:** 2026-12-06
 - **Nome do projeto:** `hermes-free-router` (identificadores atuais: pacote `hermes_router`, CLI `hermes-router`).
-- **Status:** em evolução. Fase 0 (build/testes) e primeiras mudanças de Fase 1 foram aplicadas no disco; a suíte existente passa (13 testes), mas os testes novos dos comportamentos recentes ainda estão pendentes.
-- **Serviço live:** o processo systemd pode estar rodando código antigo. Alterar o disco não reinicia o processo. Só reinicie depois de `pytest` verde e backup de config/DB (ver "Operação com segurança").
+- **Status:** em evolução. Fase 0 (build/testes) concluída e mudanças da Fase 1 com testes: a suíte passa 33 casos (13 base + 16 novos + 1 de endpoints + 3 de sessões/migração). O serviço pode estar em código anterior ao disco (verificado em 2026-12-06: iniciado 14:48, mudanças em disco 16:28). O painel agora agrupa requisições por conversa do Hermes e abre o detalhe por interação.
+- **Serviço live:** o processo systemd pode estar rodando código antigo (verificado em 2026-12-06: iniciado 14:48, mudanças em disco 16:28). Alterar o disco não reinicia o processo. Só reinicie depois de `pytest` verde e backup de config/DB (ver "Operação com segurança").
 
 ---
 
@@ -48,6 +48,7 @@ Pontos importantes:
 - **Ranking:** afinidade por tier, qualidade priorizada, taxa de sucesso/tool success, latência EWMA, folga de cota e penalidade de circuito aberto. Não há sinal de qualidade da resposta além do gate/HTTP; por isso "adaptativo" aqui significa disponibilidade/latência, não acerto da tarefa.
 - **Failover:** em non-streaming, tenta os próximos candidatos em caso de erro HTTP/JSON/resposta inválida. Em streaming, segura o primeiro frame SSE válido antes de liberar bytes; depois do primeiro token, não reverte (streaming parcial não pode ser desfeito).
 - **Auditoria:** SQLite em `~/.local/share/hermes-router/router.db` (por padrão). Registra metadados: tier, modelo, tentativas, fallback, latência, tokens, status, erro. Prompts/respostas não são gravados por padrão.
+- **Agrupamento por sessão:** o Hermes envia um cabeçalho opaco de afinidade (`x-hermes-router-session`, declarado via `session_affinity_header` no provedor local). O roteador guarda apenas esse identificador em `request_logs.session_id`; nunca o conteúdo da conversa. Sem o cabeçalho, cada requisição aparece como uma "sessão" isolada.
 
 ### Mapa rápido de arquivos
 
@@ -77,12 +78,13 @@ Pontos importantes:
 
 ## 3. O que já funciona bem
 
-- **Build e testes:** o `proxy.py` estava com indentação quebrada (SyntaxError em `proxy.py:447`) e a suíte não coletava. Foi corrigido a indentação dos blocos de non-streaming; hoje `py_compile` passa e `pytest -q` passa **13 testes**.
+- **Build e testes:** o `proxy.py` estava com indentação quebrada (SyntaxError em `proxy.py:447`) e a suíte não coletava. Foi corrigido a indentação dos blocos de non-streaming; hoje `py_compile` passa e `pytest -q` passa **33 testes** (13 base + 16 dos comportamentos novos + 1 de endpoints + 3 de sessões/migração).
 - **Failover pré-stream:** o streaming não libera o primeiro frame se o upstream devolve erro HTTP ou SSE antes de um evento válido. Isso é testado.
 - **Free-only:** modelo pago explícito é bloqueado; allowlists e catálogo existem; há teste e2e de bloqueio de pago e de UI/auth básica.
 - **Integração Hermes sem fork:** lê `~/.hermes/config.yaml`, `.env` e `auth.json`; `configure-hermes` aponta o modelo default (e a compressão auxiliar) para o roteador, com backup; `restore-hermes` desfaz.
 - **Operação:** CLI com `init`, `doctor`, `serve`, `status`, `models`, `history`, `classify`, `configure-hermes`, `restore-hermes`; service systemd user; dashboard `/ui`.
 - **Observabilidade básica:** histórico com tier/modelo/tentativas/latência/tokens/fallback; `status` e `models`; métricas agregadas.
+- **Painel por sessão:** `/api/sessions` agrega por conversa (interações, modelos, tiers, sucesso, latência média, tokens) e `/api/sessions/{chave}` devolve cada interação em ordem cronológica. A tabela "Sessões do Hermes" expande essa lista no `/ui`; se o cabeçalho de afinidade ainda não estiver configurado, avisa e trata cada request como uma sessão isolada.
 - **Experiência real registrada:** 39 requisições, 39 `ok`, $0, ~1.17M tokens de prompt e ~19k de completion, mediana ~3,4 s e máx ~115,6 s em uma janela de ~50 min. Isso mostra o projeto em uso, mas **não** é um benchmark: inclui possíveis chamadas internas/health e foi um período com cotas livres instáveis.
 
 ---
@@ -90,11 +92,11 @@ Pontos importantes:
 ## 4. O que precisa melhorar (resumo; detalhe no ROADMAP)
 
 ### P0 — bloqueia uso/qualidade
-- **Build/testes:** corrigido (compila; 13 testes). Ainda falta cobertura dos comportamentos novos.
+- **Build/testes:** corrigido (compila; 29 testes, incluindo os comportamentos novos).
 - **Gate de resposta:** non-streaming agora rejeita vazio, `finish_reason` de truncamento/filtro e args de tool inválidos, e falha para o próximo candidato. **Streaming** só registra `degraded` no fim; não reverte o que já foi enviado.
 - **Classificação:** agora escala por contexto total (≥32k → intermediário; ≥131k ou ≥32 eventos de tool → complexo) e mantém o piso de tool loop. Ainda é léxico; não entende intenção.
 - **Tier complexo:** modelos sem capacidade `complex` perdem para os capazes via penalidade no ranking. Isso é uma alavanca, não uma restrição dura.
-- **Testes dos novos comportamentos:** pendente — prioridade da próxima sessão.
+- **Testes dos novos comportamentos:** concluído em 2026-12-06 (`tests/test_new_behaviors.py`: gate non-streaming, failover por truncamento, stream `degraded`, classificador por contexto/tool loop, penalidade do ranker, timeout 300s).
 
 ### P1 — falhas comuns/qualidade/operação
 - Failover limitado e pré-filtro de compatibilidade (data policy, tool-only, reasoning obrigatório) para evitar cascadas de 18 tentativas em modelos incompatíveis.
@@ -148,6 +150,7 @@ O serviço atual pode estar rodando o código antigo. Se o disco compila mas o p
 - Olhe `completion_tokens`, `attempts`, `fallback_chain`, `latency_ms` e, em stream, `status=degraded`/`error_summary`.
 - `attempts > 1` com 429/404/400 no fallback costuma ser cota, data policy ou incompatibilidade de modelo — não necessariamente um erro final do Hermes.
 - Amostras pequenas (dezenas de requisições) são sinal, não prova. Incluem chamadas internas/health e dependem do dia/cotas dos provedores.
+- No painel, "Sessões do Hermes" agrupa por `session_id`; "Histórico Recente" continua mostrando uma linha por requisição. Use o detalhe da sessão para ver a sequência de modelos/tiers/status de uma conversa.
 - A ausência de prompts no log é intencional: não conclua o conteúdo da resposta; meça comportamento (tamanho, status, tentativas, modelo).
 
 ---
@@ -161,6 +164,7 @@ O serviço atual pode estar rodando o código antigo. Se o disco compila mas o p
 - **`configure-hermes`/`restore-hermes`** focam em `config.yaml`; não restauram o `.env` e podem perder comments ao reescrever o YAML. Não sobrescrever `CUSTOM_API_KEY` é uma limitação/riscos.
 - **Qualidade não é medida por acerto.** O ranking usa sucesso HTTP/gate, latência e folga; não há feedback de tarefa nem penalidade de verbosidade. Um modelo pode ser "sucesso" e still divagar.
 - **Classificador ainda é heurístico.** O escalonamento por contexto/tool loop reduz o erro de subavaliar agentes, mas não substitui uma política explícita por tipo de sessão.
+- **Agrupamento por conversa depende do Hermes enviar o cabeçalho.** Instalações configuradas antes desta mudança precisam rodar `configure-hermes` novamente (com backup) e reiniciar as sessões do Hermes; sem isso, o painel mostra cada request como uma sessão isolada. O valor é opaco e limitado a 200 caracteres; prompts não são logados.
 
 ---
 
@@ -177,7 +181,7 @@ O serviço atual pode estar rodando o código antigo. Se o disco compila mas o p
 
 1. Rode `py_compile` e `pytest`; atualize o status no `ROADMAP.md` com o resultado real.
 2. Confirme se o serviço live está em código antigo (`systemctl --user status`, `ps -o lstart= -p <PID>`, mtimes). Não reinicie antes de backup/testes.
-3. Adicione testes: gate non-streaming (vazio, `length`, tool inválida, failover para o próximo), stream `degraded`, classificador com contexto longo/tool loop, penalidade de complexidade no ranker.
+3. Concluído em 2026-12-06: testes dos gates (non-streaming e stream), classificador por contexto/tool loop, penalidade de complexidade no ranker e timeout de 300s (`tests/test_new_behaviors.py`); painel de sessões por conversa com detalhe por interação (`/api/sessions`, `/api/sessions/{chave}`, `session_id` no SQLite). Próximo: failover limitado/pré-filtro de compatibilidade.
 4. Valide em porta/DB temporários antes de tocar no live.
 5. Atualize `docs/ROADMAP.md` (status + log) e este guia se o comportamento mudou. Commit com mensagem clara.
 6. Não logue prompts/segredos; não edite `~/.hermes` sem backup; não marque algo como DONE apenas porque foi implementado — precisa de teste/evidência.

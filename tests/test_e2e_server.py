@@ -73,11 +73,23 @@ async def test_fastapi_e2e_auth_paid_block_and_ui(tmp_path: Path) -> None:
                 # Auto-routed free completion succeeds
                 ok_resp = await api.post(
                     "/v1/chat/completions",
-                    headers=headers,
+                    headers={**headers, "x-hermes-router-session": "e2e-conversation"},
                     json={"model": "router/auto", "messages": [{"role": "user", "content": "Refactor this Python class"}]},
                 )
                 assert ok_resp.status_code == 200
                 assert ok_resp.headers["X-Hermes-Router-Model"] == "qwen/qwen3-coder:free"
+
+                sessions_resp = await api.get("/api/sessions")
+                assert sessions_resp.status_code == 200
+                sessions = sessions_resp.json()["sessions"]
+                assert len(sessions) == 1
+                assert sessions[0]["session_key"] == "e2e-conversation"
+                assert sessions[0]["has_session"] is True
+                assert sessions[0]["interactions"] == 1
+
+                detail = await api.get("/api/sessions/e2e-conversation")
+                assert detail.status_code == 200
+                assert detail.json()["requests"][0]["session_id"] == "e2e-conversation"
 
                 # Models & dashboard endpoints work
                 models_resp = await api.get("/v1/models", headers=headers)

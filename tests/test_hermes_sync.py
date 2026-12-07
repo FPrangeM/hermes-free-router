@@ -81,6 +81,10 @@ def test_hermes_discovery_configure_backup_and_restore(tmp_path: Path, monkeypat
     assert new_hermes_cfg["model"]["default"] == "router/auto"
     assert new_hermes_cfg["model"]["base_url"] == "http://127.0.0.1:8787/v1"
     assert new_hermes_cfg["providers"]["hermes-router"]["base_url"] == "http://127.0.0.1:8787/v1"
+    assert (
+        new_hermes_cfg["providers"]["hermes-router"]["session_affinity_header"]
+        == "x-hermes-router-session"
+    )
     assert new_hermes_cfg["auxiliary"]["compression"]["model"] == "router/auxiliary"
     assert new_hermes_cfg["memory"] == {"enabled": True}
 
